@@ -1030,6 +1030,16 @@ uint32_t uvgrtp::media_stream::get_ssrc() const
     return *ssrc_.get();
 }
 
+void uvgrtp::media_stream::set_ext_1byte_header(uint8_t data) 
+{
+    rtp_->set_ext_1byte_header(data);
+}
+
+void uvgrtp::media_stream::set_extension_data(const uint8_t* data, size_t len) 
+{
+    rtp_->set_extension_data(data, len);
+}
+
 rtp_error_t uvgrtp::media_stream::init_srtp_with_zrtp(int rce_flags, int type, std::shared_ptr<uvgrtp::base_srtp> srtp,
     std::shared_ptr<uvgrtp::zrtp> zrtp)
 {

@@ -31,7 +31,10 @@ uvgrtp::rtp::rtp(rtp_format_t fmt, std::shared_ptr<std::atomic<std::uint32_t>> s
     timestamp_(INVALID_TS),
     sampling_ntp_(0),
     rtp_ts_(0),
-    delay_(PKT_MAX_DELAY_MS)
+    delay_(PKT_MAX_DELAY_MS),
+    ext_1byte_header_(0),
+    extension_data_(nullptr),
+    extension_len_(0)
 {
     if (ipv6) {
         payload_size_ = MAX_IPV6_MEDIA_PAYLOAD;
@@ -45,6 +48,7 @@ uvgrtp::rtp::rtp(rtp_format_t fmt, std::shared_ptr<std::atomic<std::uint32_t>> s
 
 uvgrtp::rtp::~rtp()
 {
+    set_extension_data(nullptr, 0);
 }
 
 uint32_t uvgrtp::rtp::get_ssrc() const
@@ -156,6 +160,9 @@ void uvgrtp::rtp::fill_header(uint8_t *buffer, bool use_old_ts)
     }
 
     buffer[0] = 2 << 6; // RTP version
+    if (ext_1byte_header_ != 0) {
+        buffer[0] |= 1 << 4; // set extension bit
+    }
     buffer[1] = (payload_ & 0x7f) | (0 << 7);
 
     *(uint16_t *)&buffer[2] = htons(seq_);
@@ -338,4 +345,41 @@ rtp_error_t uvgrtp::rtp::packet_handler(void* args, int rce_flags, uint8_t* pack
     (*out)->dgram_size = size;
 
     return RTP_PKT_MODIFIED;
+}
+
+uint32_t uvgrtp::rtp::get_ext_1byte_header() const 
+{
+    return ext_1byte_header_;
+}
+
+void uvgrtp::rtp::set_ext_1byte_header(uint8_t data)
+{
+    ext_1byte_header_ = data;
+}
+
+void uvgrtp::rtp::set_extension_data(const uint8_t* data, size_t len)
+{
+    if (data == nullptr || len == 0) {
+        if (extension_data_) {
+            delete[] extension_data_;
+            extension_data_ = nullptr;
+        }
+        extension_len_ = 0;
+        return;
+    }
+
+    uint8_t *buf = new uint8_t[len];
+    memcpy(buf, data, len);
+
+    if (extension_data_)
+        delete[] extension_data_;
+
+    extension_data_ = buf;
+    extension_len_ = len;
+}
+
+const uint8_t* uvgrtp::rtp::get_extension_data(size_t &len) const
+{
+    len = extension_len_;
+    return extension_data_;
 }

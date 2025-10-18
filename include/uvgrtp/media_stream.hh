@@ -387,6 +387,12 @@ namespace uvgrtp {
              */
             uint32_t get_ssrc() const;
 
+            // Set raw RTP extension payload (the caller must construct the
+            // one-byte or two-byte element headers according to RFC 8285).
+            // The data will be copied internally and sent with outgoing RTP packets.
+            void set_ext_1byte_header(uint8_t data);
+            void set_extension_data(const uint8_t* data, size_t len);
+
         private:
             /* Initialize the connection by initializing the socket
              * and binding ourselves to specified interface and creating

@@ -64,6 +64,9 @@ rtp_error_t uvgrtp::frame_queue::init_transaction(bool use_old_rtp_ts)
     active_->chunks      = nullptr;
 #endif
     active_->rtp_headers = new uvgrtp::frame::rtp_header[max_mcount_];
+    if (rtp_->get_ext_1byte_header() != 0) {
+        active_->rtp_headers->ext = 1; // Enable one-byte header extensions
+    }
 
     switch (rtp_->get_payload()) {
         case RTP_FORMAT_H264:
@@ -221,6 +224,31 @@ rtp_error_t uvgrtp::frame_queue::enqueue_message(uint8_t *message, size_t messag
         (uint8_t *)&active_->rtp_headers[active_->rtphdr_ptr++]
     });
 
+    /* If RTP extension data is set on the rtp object, build the extension
+     * block (16-bit profile, 16-bit length in 32-bit words, then data padded
+     * to 32-bit boundary) and insert it before payload. */
+    size_t ext_len = 0;
+    const uint8_t* ext_data = rtp_->get_extension_data(ext_len);
+    if (ext_data && ext_len > 0) {
+        /* calculate total extension block size */
+        size_t payload_padded = (ext_len + 3) & ~((size_t)3);
+        size_t ext_total = 4 + payload_padded; /* 4 bytes for profile+len */
+        uint8_t* ext_buf = new uint8_t[ext_total];
+
+        /* Use common one-byte header profile 0xBEDE for RFC8285 one-byte form
+         * if ext_1byte_header was set. Otherwise default to 0x1000 (app-specific). */
+        uint16_t profile = (rtp_->get_ext_1byte_header() != 0) ? 0xBEDE : 0x1000;
+        *(uint16_t*)&ext_buf[0] = htons(profile);
+        *(uint16_t*)&ext_buf[2] = htons((uint16_t)(payload_padded / 4));
+        memcpy(ext_buf + 4, ext_data, ext_len);
+        if (payload_padded > ext_len) {
+            memset(ext_buf + 4 + ext_len, 0, payload_padded - ext_len);
+        }
+
+        tmp.push_back({ ext_total, ext_buf });
+        active_->tmp.push_back(ext_buf); /* cleaned up in deinit_transaction() */
+    }
+
     tmp.push_back({ message_len, message });
 
     enqueue_finalize(tmp);
@@ -276,6 +304,39 @@ rtp_error_t uvgrtp::frame_queue::enqueue_message(buf_vec& buffers)
     } else {
         for (auto& buffer : buffers) {
             tmp.push_back({ buffer.first, buffer.second });
+        }
+    }
+
+    /* If RTP extension data exists, ensure it is also added for the multi-buffer path
+     * when SRTP copying was used above we already created a single buffer and pushed it.
+     * Otherwise if SRTP path wasn't used and extension exists we must insert it after header.
+     * The easiest approach is to rebuild tmp: header already pushed earlier in this function
+     * before the SRTP handling, so for non-SRTP case we need to inject extension here.
+     * However, the single-header path above already handled insertion; for this overload
+     * we only reach here if we didn't early-return, so extension should be injected now
+     * if present and not already added. */
+
+    /* Note: For the non-copying case above we didn't insert ext. Insert ext now if needed. */
+    if (buffers.size() > 0) {
+        size_t ext_len = 0;
+        const uint8_t* ext_data = rtp_->get_extension_data(ext_len);
+        if (ext_data && ext_len > 0) {
+            /* We need to insert ext buffer between header (index 0) and first payload (index 1).
+             * tmp currently contains header at index 0 and payloads starting at index 1; we'll
+             * create a new ext_buf and insert at position 1. */
+            size_t payload_padded = (ext_len + 3) & ~((size_t) 3);
+            size_t ext_total = 4 + payload_padded;
+            uint8_t* ext_buf = new uint8_t[ext_total];
+            uint16_t profile = (rtp_->get_ext_1byte_header() != 0) ? 0xBEDE : 0x1000;
+            *(uint16_t*)&ext_buf[0] = htons(profile);
+            *(uint16_t*)&ext_buf[2] = htons((uint16_t)(payload_padded / 4));
+            memcpy(ext_buf + 4, ext_data, ext_len);
+            if (payload_padded > ext_len) {
+                memset(ext_buf + 4 + ext_len, 0, payload_padded - ext_len);
+            }
+
+            tmp.insert(tmp.begin() + 1, { ext_total, ext_buf });
+            active_->tmp.push_back(ext_buf);
         }
     }
 

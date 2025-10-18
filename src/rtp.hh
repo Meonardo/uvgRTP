@@ -27,6 +27,7 @@ namespace uvgrtp {
             rtp_format_t get_payload()       const;
             uint64_t     get_sampling_ntp()  const;
             uint32_t     get_rtp_ts()        const;
+            uint32_t     get_ext_1byte_header() const;
 
             void inc_sent_pkts();
             void inc_sequence();
@@ -45,6 +46,13 @@ namespace uvgrtp {
 
             /* Validates the RTP header pointed to by "packet" */
             rtp_error_t packet_handler(void* args, int rce_flags, uint8_t* packet, size_t size, uvgrtp::frame::rtp_frame** out);
+
+            /* Set RTP header extension data (raw bytes). The data will be
+             * copied internally and attached to outgoing packets until
+             * cleared with set_extension_data(nullptr,0). */
+            void set_ext_1byte_header(uint8_t data);
+            void set_extension_data(const uint8_t* data, size_t len);
+            const uint8_t* get_extension_data(size_t &len) const;
 
         private:
 
@@ -81,6 +89,11 @@ namespace uvgrtp {
              *
              * Default value is 100ms */
             size_t delay_;
+
+            /* Optional RTP header extension payload (raw bytes). Owned by this object. */
+            uint8_t ext_1byte_header_;
+            uint8_t *extension_data_;
+            size_t extension_len_;
     };
 }
 
